@@ -41,6 +41,10 @@ sp_telegram/subte.py).
 Implementation is split across the sp_telegram package (config, state,
 vikunja, ical, formatting, telegram_api, notify, and the flow/command
 modules) — this file just wires the threads together.
+
+Daily readings (/leer): every morning, before the digest, reading tasks are
+created from the "Textos" sheet of a Drive xlsx (see sp_telegram/reading.py),
+and at READING_NUDGE_HOUR the ones still pending are listed again.
 """
 
 from __future__ import annotations
@@ -48,10 +52,11 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from datetime import datetime
 
 import requests
 
-from sp_telegram import config, stats
+from sp_telegram import config, reading, stats
 from sp_telegram.notify import _run_webhook_server, check_daily_digest, check_due_tasks, ensure_project_webhooks
 from sp_telegram.poll import poll_telegram_updates
 from sp_telegram.subte import check_subte_trips
@@ -86,6 +91,7 @@ def main() -> None:
                 {"command": "estimar", "description": "Poner o cambiar la estimación de una tarea de hoy"},
                 {"command": "prioridad", "description": "Poner o cambiar la prioridad de una tarea de hoy"},
                 {"command": "avance", "description": "Registrar avance parcial en una tarea de hoy"},
+                {"command": "leer", "description": "Lecturas del día y textos en curso"},
                 {"command": "stats", "description": "Estadísticas y gráfico de tareas completadas"},
             ],
         )
@@ -100,7 +106,17 @@ def main() -> None:
     while True:
         next_due_in = check_due_tasks()
         ensure_project_webhooks()
+        # Before the digest, so the day's readings show up in it.
+        if datetime.now().hour >= config.DAILY_DIGEST_HOUR:
+            try:
+                reading.ensure_today_readings()
+            except Exception as e:
+                config.log.exception("Could not set up today's readings: %s", e)
         check_daily_digest()
+        try:
+            reading.check_reading_nudge()
+        except Exception as e:
+            config.log.exception("Reading nudge failed: %s", e)
         try:
             next_subte_in = check_subte_trips()
         except Exception as e:

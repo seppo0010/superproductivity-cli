@@ -12,6 +12,7 @@ from . import config
 from .avance_flow import _handle_avance_duration, _handle_avance_pick
 from . import formatting
 from . import ical
+from . import reading
 from . import vikunja as vk
 from .estimate_priority_flow import (
     _handle_estimate_duration,
@@ -97,6 +98,9 @@ def _handle_callback(callback: dict) -> None:
         return
     if action == "priolvl":
         _handle_priority_set(callback_id, chat_id, message_id, payload)
+        return
+    if action in reading.CALLBACK_ACTIONS:
+        reading.handle_callback(action, callback_id, chat_id, payload)
         return
     if action == "daypick":
         _handle_day_pick(callback_id, chat_id, message_id, payload)

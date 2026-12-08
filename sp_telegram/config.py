@@ -43,6 +43,18 @@ SUBTE_STATE_FILE = STATE_DIR / "subte_state.json"
 SUBTE_PRE_MINUTES = 30  # first check (alert only on problems) this long before the event starts
 SUBTE_GRACE_MINUTES = 15  # skip the departure check if the daemon wakes up later than this past start
 
+# Daily reading reminders (/leer) — queue comes from the "Textos" sheet of a Drive xlsx via rclone
+READING_STATE_FILE = STATE_DIR / "reading.json"
+READING_SHEET_REMOTE = os.environ.get("READING_SHEET_REMOTE", "seppo:/Tareas.xlsx")
+READING_SHEET_NAME = os.environ.get("READING_SHEET_NAME", "Textos")
+READING_DIR = Path(os.environ.get("READING_DIR", Path.home() / "Desktop" / "Textos"))
+READING_PROJECT_TITLE = os.environ.get("READING_PROJECT_TITLE", "📚Lecturas")
+READING_NUDGE_HOUR = int(os.environ.get("READING_NUDGE_HOUR", "20"))
+READING_ESTIMATE_MINUTES = int(os.environ.get("READING_ESTIMATE_MINUTES", "30"))
+READING_DEFAULT_DAILY = 2
+READING_INITIAL_ACTIVE = 4
+READING_SHEET_CACHE_SECONDS = 24 * 60 * 60
+
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 

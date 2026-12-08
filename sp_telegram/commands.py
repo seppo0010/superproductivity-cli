@@ -1,6 +1,6 @@
 """Slash-command handling: /hoy, /pending, /mañana, /day, /carga, /calendario,
 /disponibilidad, /hecho, /borrar, /tarjeta, /estimar, /sinestimar, /prioridad,
-/punt, /subte, /stats, /avance, and the plain-message fallback that starts the new-task or
+/punt, /subte, /stats, /avance, /leer, and the plain-message fallback that starts the new-task or
 time-entry flow."""
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from . import avance_flow
 from . import config
 from . import formatting
 from . import ical
+from . import reading
 from . import stats
 from . import subte
 from . import vikunja as vk
@@ -640,6 +641,10 @@ def _handle_message(message: dict) -> None:
             ),
         )
         config.log.info("Sent /punt task picker (%d task(s)) to chat %s", len(tasks), chat_id)
+        return
+
+    if command in ("/leer", "/lecturas"):
+        reading.handle_command(chat_id, arg)
         return
 
     if command == "/subte":

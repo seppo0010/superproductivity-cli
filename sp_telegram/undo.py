@@ -6,6 +6,7 @@ from __future__ import annotations
 import requests
 
 from . import config
+from . import reading
 from . import stats
 from . import vikunja as vk
 from .state import _load_json, _save_json, _state_lock
@@ -25,9 +26,11 @@ def _handle_undo(callback_id: str, chat_id, message_id, payload: str) -> None:
         )
         return
 
-    prev_task = entry["task"]
+    prev_task = entry.get("task")
     try:
-        if entry["action"] == "delete":
+        if entry["action"].startswith("reading_"):
+            result_text = reading.undo(entry)
+        elif entry["action"] == "delete":
             body = {
                 "title": prev_task["title"],
                 "description": prev_task.get("description") or "",

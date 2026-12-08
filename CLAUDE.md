@@ -44,6 +44,7 @@ Telegram poll loop, reconciliation loop) and validates required env vars.
   `new_task_flow.py`, `punt_flow.py` (postpone due date), `estimate_priority_flow.py`, `avance_flow.py`
   (`/avance`, partial progress — see below), `time_entry_flow.py`
   (plain-text "HH:MM"/"D/M[/Y]" replies typed instead of pressing a button), `undo.py`.
+- `reading.py` — daily reading reminders (`/leer`). See "Daily readings" below.
 - `callback.py` — dispatches inline-keyboard presses to the flow modules; also handles the simple
   one-shot actions (done/delete/snooze/tarjeta) inline.
 - `commands.py` — dispatches slash commands (`/hoy`, `/pending`, `/carga`, `/disponibilidad`, `/calendario`, ...).
@@ -95,6 +96,19 @@ Telegram poll loop, reconciliation loop) and validates required env vars.
   the same due date), so its schedule and estimate never change. Typed durations reuse
   `PENDING_ESTIMATE_STATE_FILE` with `"kind": "avance"`. Undo deletes the progress task (+ its stats
   entry) and the fork, or restores the original title.
+
+- **Daily readings** (`/leer`, `reading.py`, `READING_STATE_FILE`): the queue is the "Textos" sheet
+  of `Tareas.xlsx` on Drive, read-only via `rclone --drive-starred-only cat` + openpyxl (rows without
+  Leído/Abandonado, by P; texts with a matching file in `~/Desktop/Textos` first — `match_file`), cached
+  24h. A few texts are "en curso"; each morning (main loop, before the digest) `ensure_today_readings`
+  creates `daily_count` (default 2) tasks `[30m] 📖 Autor - Título` for today in the `📚Lecturas` project
+  (created if missing), each a different text, least-recently-assigned first. Undone readings are moved to
+  today the next day and keep their slot; at `READING_NUDGE_HOUR` (20) the pending ones are listed once.
+  Reading progress itself is not tracked (it lives in KOReader on the Kobo). Finishing/abandoning a text
+  only records it in the state (the sheet is never written) and pulls the next one from the queue. Undo
+  entries for these use `rd<ms>` keys and `reading_*` actions, reversed by `reading.undo`. All of
+  `reading.json` is touched only under `reading._reading_lock`, held across the Vikunja calls of one
+  operation so the main loop and poll thread can't both create the day's tasks.
 
 ## Tests
 
