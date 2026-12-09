@@ -48,7 +48,7 @@ _SHEET_RETRY_SECONDS = 15 * 60
 
 # ─── Sheet ──────────────────────────────────────────────────────────────────
 
-_sheet_cache: dict = {"rows": None, "fetched_at": 0.0, "failed_at": 0.0, "error": None}
+_sheet_cache: dict = {"rows": None, "closed": {}, "fetched_at": 0.0, "failed_at": 0.0, "error": None}
 
 
 def _fetch_sheet_rows() -> list:
@@ -64,10 +64,11 @@ def _fetch_sheet_rows() -> list:
     return list(wb[config.READING_SHEET_NAME].iter_rows(values_only=True))
 
 
-def parse_sheet(rows) -> list:
-    """Unread, non-abandoned texts from the sheet's rows (header first, as
-    "P", "len", "Título", "Autor/a", "Leído", "Abandonado"), in sheet order.
-    `row` is the 1-based sheet row, used as a stable-enough id in buttons."""
+def _sheet_items(rows) -> list:
+    """Every titled row of the sheet (header first, as "P", "len", "Título",
+    "Autor/a", "Leído", "Abandonado"), in sheet order, with "status" None,
+    "finished" (Leído filled) or "abandoned" (Abandonado filled). `row` is
+    the 1-based sheet row, used as a stable-enough id in buttons."""
     it = iter(rows)
     header = next(it, None)
     if not header:
@@ -83,8 +84,11 @@ def parse_sheet(rows) -> list:
         title = get(r, "Título")
         if title is None or not str(title).strip():
             continue
-        if get(r, "Leído") not in (None, "") or get(r, "Abandonado") not in (None, ""):
-            continue
+        status = None
+        if get(r, "Leído") not in (None, ""):
+            status = "finished"
+        elif get(r, "Abandonado") not in (None, ""):
+            status = "abandoned"
         p = get(r, "P")
         pages = get(r, "len")
         out.append({
@@ -93,8 +97,19 @@ def parse_sheet(rows) -> list:
             "pages": int(pages) if isinstance(pages, (int, float)) and pages > 0 else None,
             "title": " ".join(str(title).split()),
             "author": " ".join(str(get(r, "Autor/a") or "").split()),
+            "status": status,
         })
     return out
+
+
+def parse_sheet(rows) -> list:
+    """Unread, non-abandoned texts from the sheet's rows, in sheet order."""
+    return [i for i in _sheet_items(rows) if i["status"] is None]
+
+
+def sheet_closed(rows) -> dict:
+    """text_key -> "finished"/"abandoned" for the rows marked in the sheet."""
+    return {text_key(i["author"], i["title"]): i["status"] for i in _sheet_items(rows) if i["status"]}
 
 
 def load_sheet(force: bool = False) -> list:
@@ -109,12 +124,13 @@ def load_sheet(force: bool = False) -> list:
         if now - _sheet_cache["failed_at"] < _SHEET_RETRY_SECONDS:
             return cached or []
     try:
-        rows = parse_sheet(_fetch_sheet_rows())
+        raw = _fetch_sheet_rows()
+        rows, closed = parse_sheet(raw), sheet_closed(raw)
     except Exception as e:  # rclone, network, xlsx parsing: all just "couldn't read it"
         config.log.error("Could not read reading sheet %s: %s", config.READING_SHEET_REMOTE, e)
         _sheet_cache.update(failed_at=now, error=str(e) or e.__class__.__name__)
         return cached or []
-    _sheet_cache.update(rows=rows, fetched_at=now, failed_at=0.0, error=None)
+    _sheet_cache.update(rows=rows, closed=closed, fetched_at=now, failed_at=0.0, error=None)
     return rows
 
 
@@ -274,11 +290,13 @@ def _text_by_id(state: dict, text_id: int) -> Optional[dict]:
     return next((a for a in state["active"] or [] if a["id"] == text_id), None)
 
 
-def pick_texts(active: list, n: int, exclude_keys: set) -> list:
+def pick_texts(active: list, n: int, exclude_keys: set, recent_first: bool = False) -> list:
     """The `n` texts in progress assigned longest ago (never-assigned
-    first), skipping `exclude_keys`; ties keep the list order."""
+    first), skipping `exclude_keys`; ties keep the list order. With
+    `recent_first`, the most recently assigned instead (never-assigned
+    last): the daily pick, so what you were reading yesterday continues."""
     candidates = [a for a in active if a["key"] not in exclude_keys]
-    candidates.sort(key=lambda a: a.get("last_assigned") or "")
+    candidates.sort(key=lambda a: a.get("last_assigned") or "", reverse=recent_first)
     return candidates[:max(0, n)]
 
 
@@ -375,7 +393,9 @@ def _snapshot(task: dict, state: dict) -> dict:
 def ensure_today_readings(today: Optional[date] = None) -> bool:
     """Once a day: carry yesterday's undone readings over to today (each
     keeps its slot), then fill the remaining daily_count slots with the
-    texts in progress assigned longest ago. Returns True if it ran.
+    texts in progress read most recently (so a text continues day after day
+    until it's finished, abandoned or swapped), after closing the texts
+    marked Leído/Abandonado in the sheet. Returns True if it ran.
     Raises RequestException; the state is saved even on a partial failure
     (so created tasks are remembered) but the day is only marked done on
     success, so the next call retries."""
@@ -384,6 +404,8 @@ def ensure_today_readings(today: Optional[date] = None) -> bool:
         state = _load_state()
         if state["today"].get("date") == today.isoformat():
             return False
+        sync_with_sheet(today, force=True)
+        state = _load_state()
         try:
             _ensure_active(state)
             if not state["active"]:
@@ -402,7 +424,7 @@ def ensure_today_readings(today: Optional[date] = None) -> bool:
                 if text is not None:
                     text["last_assigned"] = today.isoformat()
             need = state["daily_count"] - len(assigned)
-            for text in pick_texts(state["active"], need, assigned):
+            for text in pick_texts(state["active"], need, assigned, recent_first=True):
                 _create_reading_task(state, text, today)
             _prune_task_map(state, today)
             state["today"] = {"date": today.isoformat(), "skipped": False, "nudged": False}
@@ -578,6 +600,25 @@ def close_text(text_id: int, status: str, today: Optional[date] = None) -> tuple
     where = f" (fila {text['row']})" if text.get("row") else ""
     lines.append(f"Acordate de ponerle fecha en «{column}» en la planilla{where}.")
     return "\n".join(lines), undo
+
+
+def sync_with_sheet(today: Optional[date] = None, force: bool = False) -> list:
+    """Closes (as close_text does) the texts in progress that the sheet
+    marks Leído/Abandonado. Returns their names. Does nothing if the sheet
+    can't be read."""
+    rows = load_sheet(force=force)
+    closed = _sheet_cache.get("closed") or {}
+    if not rows or not closed:
+        return []
+    names = []
+    with _reading_lock:
+        for text in list(_load_state()["active"] or []):
+            status = closed.get(text["key"])
+            if status:
+                close_text(text["id"], status, today)
+                names.append(text["name"])
+                config.log.info("Reading %r closed from the sheet (%s)", text["name"], status)
+    return names
 
 
 def add_from_queue(row: int) -> str:
@@ -779,11 +820,14 @@ def handle_command(chat_id, arg: str) -> None:
         elif sub == "agregar":
             _handle_search(chat_id, rest)
         elif sub == "actualizar":
-            rows = load_sheet(force=True)
+            closed = sync_with_sheet(force=True)
             if _sheet_cache["error"]:
                 _send(chat_id, f"⚠️ No pude leer la planilla: {html.escape(_sheet_cache['error'])}")
             else:
-                _send(chat_id, f"🔄 Planilla releída: {len(rows)} textos sin leer.")
+                msg = f"🔄 Planilla releída: {len(_sheet_cache['rows'] or [])} textos sin leer."
+                if closed:
+                    msg += "\nSalen de los textos en curso: " + ", ".join(html.escape(n) for n in closed) + "."
+                _send(chat_id, msg)
         else:
             _send(chat_id, _HELP)
     except requests.RequestException as e:

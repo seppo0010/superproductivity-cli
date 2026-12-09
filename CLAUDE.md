@@ -102,7 +102,10 @@ Telegram poll loop, reconciliation loop) and validates required env vars.
   Leído/Abandonado, by P; texts with a matching file in `~/Desktop/Textos` first — `match_file`), cached
   24h. A few texts are "en curso"; each morning (main loop, before the digest) `ensure_today_readings`
   creates `daily_count` (default 2) tasks `[30m] 📖 Autor - Título` for today in the `📚Lecturas` project
-  (created if missing), each a different text, least-recently-assigned first. Undone readings are moved to
+  (created if missing), each a different text, most-recently-assigned first (a text continues day after day until
+  finished/abandoned/swapped; 🔄, "más" and abandon replacements take the least recent instead). The same
+  morning run re-reads the sheet and closes texts in progress marked Leído/Abandonado there (`sync_with_sheet`,
+  also on `/leer actualizar`). Undone readings are moved to
   today the next day and keep their slot; at `READING_NUDGE_HOUR` (20) the pending ones are listed once.
   Reading progress itself is not tracked (it lives in KOReader on the Kobo). Finishing/abandoning a text
   only records it in the state (the sheet is never written) and pulls the next one from the queue. Undo

@@ -86,7 +86,7 @@ class _ReadingTest(unittest.TestCase):
         tmp = Path(self._tmp.name)
         cfg = reading.config
         self.fake = FakeVikunja()
-        reading._sheet_cache.update(rows=None, fetched_at=0.0, failed_at=0.0, error=None)
+        reading._sheet_cache.update(rows=None, closed={}, fetched_at=0.0, failed_at=0.0, error=None)
         self._patches = [
             patch.object(cfg, "STATE_DIR", tmp),
             patch.object(cfg, "READING_STATE_FILE", tmp / "reading.json"),
@@ -208,7 +208,7 @@ class DailyCycle(_ReadingTest):
         self.assertFalse(reading.ensure_today_readings(date(2026, 12, 8)))
         self.assertEqual(len(self.fake.tasks), 2)
 
-    def test_next_day_rotates_and_carries_undone(self):
+    def test_next_day_continues_texts_and_carries_undone(self):
         reading.ensure_today_readings(date(2026, 12, 8))
         fontanarrosa = next(t for t in self.fake.tasks.values() if "Fútbol" in t["title"])
         fontanarrosa["done"] = True  # read it; Hansen stays pending
@@ -219,11 +219,30 @@ class DailyCycle(_ReadingTest):
         open_tasks = [t for t in self.fake.tasks.values() if not t["done"]]
         self.assertEqual(len(open_tasks), 2)
         titles = sorted(t["title"] for t in open_tasks)
+        # Fontanarrosa was read yesterday: it continues, it doesn't rotate out
         self.assertEqual(titles, [
+            "[30m] 📖 Bruce Hansen - Econometrics",
+            "[30m] 📖 Roberto Fontanarrossa - Puro Fútbol",
+        ])
+        self.assertTrue(all(t["due_date"] == vk._day_to_due_iso(date(2026, 12, 9)) for t in open_tasks))
+
+    def test_text_marked_in_sheet_leaves_next_morning(self):
+        reading.ensure_today_readings(date(2026, 12, 8))
+        for t in self.fake.tasks.values():
+            t["done"] = True
+        sheet = [r if r[2] != "Puro Fútbol" else _row(1.0, 203.0, "Puro Fútbol", "Roberto Fontanarrossa",
+                                                       abandoned="2026-12-08") for r in SHEET]
+        with patch.object(reading, "_fetch_sheet_rows", return_value=sheet), \
+                patch.object(vk, "_task_local_date", side_effect=self._local_date):
+            reading.ensure_today_readings(date(2026, 12, 9))
+
+        state = self.state()
+        self.assertEqual(state["closed"]["roberto fontanarrossa puro futbol"]["status"], "abandoned")
+        self.assertNotIn("Roberto Fontanarrossa - Puro Fútbol", [a["name"] for a in state["active"]])
+        self.assertEqual(self.fake.open_titles(), [
             "[30m] 📖 Bruce Hansen - Econometrics",
             "[30m] 📖 Gatti et al - Agent-based models in economics _ a toolkit",
         ])
-        self.assertTrue(all(t["due_date"] == vk._day_to_due_iso(date(2026, 12, 9)) for t in open_tasks))
 
     @staticmethod
     def _local_date(task):
